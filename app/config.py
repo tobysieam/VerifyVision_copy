@@ -60,6 +60,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "confidence_threshold": 0.85,
         "decision_boundary": 0.5,
         "max_batch_size": 200,
+        "max_file_size_mb": 20,
         "preprocess_size": 256,
         "allowed_extensions": [".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"],
     },
@@ -212,7 +213,13 @@ class Settings:
     # ---------- 路径 ----------
     def resolve_path(self, path_or_key: str | Path) -> Path:
         """把配置键或相对路径解析为项目根目录下的绝对路径。"""
-        if isinstance(path_or_key, str) and "." in path_or_key and not path_or_key.startswith("."):
+        if (
+            isinstance(path_or_key, str)
+            and "." in path_or_key
+            and "/" not in path_or_key
+            and "\\" not in path_or_key
+            and not path_or_key.startswith(".")
+        ):
             candidate = self.get(path_or_key, _MISSING)
             if candidate is not _MISSING and isinstance(candidate, str):
                 path_or_key = candidate

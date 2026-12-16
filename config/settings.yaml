@@ -30,6 +30,7 @@ detection:
   confidence_threshold: 0.85
   decision_boundary: 0.5
   max_batch_size: 200
+  max_file_size_mb: 20
   preprocess_size: 256
   allowed_extensions:
     - ".jpg"
