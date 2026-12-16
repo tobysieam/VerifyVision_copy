@@ -1,0 +1,38 @@
+# Python 运行时产物
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 虚拟环境
+venv/
+.venv/
+env/
+.env
+
+# 数据集、训练产物与运行日志
+dataset/
+data/
+*.pth
+*.pt
+checkpoints/
+runs/
+logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# 前端与本机配置
+.streamlit/secrets.toml
+
+# 个人协作模板（不入库）
+Trae协作Prompt模板-图像伪造检测项目.md
+
+# 编辑器与系统文件
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,72 @@
+# VerifyVision 图像伪造检测系统 - 全局配置
+# 相对路径均以项目根目录为基准解析。
+
+app:
+  name: "VerifyVision 图像伪造检测系统"
+  environment: "development"
+  host: "127.0.0.1"
+  api_port: 8000
+  web_port: 8501
+  api_base_url: "http://127.0.0.1:8000"
+
+paths:
+  data_dir: "data"
+  upload_dir: "data/uploads"
+  dataset_dir: "data/datasets"
+  reports_dir: "data/reports"
+  checkpoints_dir: "checkpoints"
+  runs_dir: "runs"
+  logs_dir: "logs"
+  database: "data/verifyvision.db"
+
+auth:
+  secret_key: "verifyvision-dev-secret-change-in-production"
+  token_ttl_minutes: 720
+  pbkdf2_iterations: 120000
+  max_login_failures: 5
+  lock_minutes: 15
+
+detection:
+  confidence_threshold: 0.85
+  decision_boundary: 0.5
+  max_batch_size: 200
+  preprocess_size: 256
+  allowed_extensions:
+    - ".jpg"
+    - ".jpeg"
+    - ".png"
+    - ".bmp"
+    - ".webp"
+    - ".tif"
+    - ".tiff"
+
+models:
+  default_backbone: "efficientnet_b0"
+  active_version: "v1"
+  versions:
+    - version: "v1"
+      backbone: "efficientnet_b0"
+      input_size: 256
+      weights: "checkpoints/efficientnet_b0_best.pt"
+      description: "EfficientNet-B0 基线模型"
+
+training:
+  seed: 42
+  epochs: 20
+  batch_size: 32
+  learning_rate: 0.0001
+  weight_decay: 0.0001
+  optimizer: "adam"
+  loss: "bce"
+  input_size: 256
+  num_workers: 4
+  val_split: 0.15
+  test_split: 0.15
+  early_stop_patience: 5
+  scheduler_patience: 3
+  scheduler_factor: 0.5
+
+audit:
+  enabled: true
+  default_page_size: 50
+  max_page_size: 200
