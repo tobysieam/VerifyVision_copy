@@ -493,3 +493,495 @@ class ImageRepository:
             "SELECT source, COUNT(*) AS total FROM image GROUP BY source ORDER BY total DESC"
         )
         return [{"source": row["source"], "total": int(row["total"])} for row in rows]
+
+
+class ConfigRepository:
+    """系统配置覆盖表（system_config）读写。"""
+
+    def __init__(self, db: Database | None = None) -> None:
+        self.db = db or get_database()
+
+    def get(self, key: str) -> dict[str, Any] | None:
+        return self.db.query_one("SELECT * FROM system_config WHERE config_key = ?", (key,))
+
+    def get_value(self, key: str, default: Any = None) -> Any:
+        row = self.get(key)
+        return row["config_value"] if row else default
+
+    def get_all(self) -> dict[str, dict[str, Any]]:
+        rows = self.db.query_all("SELECT * FROM system_config ORDER BY config_key")
+        return {row["config_key"]: row for row in rows}
+
+    def set(self, key: str, value: str, updated_by: str = "system") -> dict[str, Any]:
+        now = now_db_time()
+        self.db.execute(
+            """
+            INSERT INTO system_config (config_key, config_value, updated_by, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(config_key) DO UPDATE SET
+                config_value = excluded.config_value,
+                updated_by = excluded.updated_by,
+                updated_at = excluded.updated_at
+            """,
+            (str(key), str(value), updated_by, now),
+        )
+        return self.get(key)  # type: ignore[return-value]
+
+    def delete(self, key: str) -> bool:
+        return self.db.execute_rowcount("DELETE FROM system_config WHERE config_key = ?", (key,)) > 0
+
+    def delete_all(self) -> int:
+        return self.db.execute_rowcount("DELETE FROM system_config")
+
+
+class TaskRepository:
+    """检测任务表（task）读写。"""
+
+    def __init__(self, db: Database | None = None) -> None:
+        self.db = db or get_database()
+
+    def create(
+        self,
+        task_id: str,
+        image_hash: str,
+        operator: str,
+        status: str = "pending",
+    ) -> dict[str, Any]:
+        now = now_db_time()
+        self.db.execute(
+            """
+            INSERT INTO task (task_id, image_hash, status, detection_id, operator, error,
+                              created_at, started_at, finished_at)
+            VALUES (?, ?, ?, NULL, ?, NULL, ?, NULL, NULL)
+            """,
+            (task_id, image_hash, status, operator, now),
+        )
+        return self.get(task_id)  # type: ignore[return-value]
+
+    def get(self, task_id: str) -> dict[str, Any] | None:
+        return self.db.query_one("SELECT * FROM task WHERE task_id = ?", (task_id,))
+
+    def mark_running(self, task_id: str) -> None:
+        self.db.execute_rowcount(
+            "UPDATE task SET status = 'running', started_at = ? WHERE task_id = ?",
+            (now_db_time(), task_id),
+        )
+
+    def mark_succeeded(self, task_id: str, detection_id: int) -> None:
+        self.db.execute_rowcount(
+            """
+            UPDATE task
+               SET status = 'succeeded', detection_id = ?, error = NULL, finished_at = ?
+             WHERE task_id = ?
+            """,
+            (int(detection_id), now_db_time(), task_id),
+        )
+
+    def mark_failed(self, task_id: str, error: str) -> None:
+        self.db.execute_rowcount(
+            """
+            UPDATE task
+               SET status = 'failed', error = ?, finished_at = ?
+             WHERE task_id = ?
+            """,
+            (str(error)[:500], now_db_time(), task_id),
+        )
+
+    def list_tasks(
+        self,
+        *,
+        operator: str | None = None,
+        status: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if operator:
+            clauses.append("operator = ?")
+            params.append(operator)
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.extend([max(1, limit), max(0, offset)])
+        return self.db.query_all(
+            f"SELECT * FROM task {where} ORDER BY created_at DESC, task_id ASC LIMIT ? OFFSET ?",
+            params,
+        )
+
+    def count(self, *, operator: str | None = None, status: str | None = None) -> int:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if operator:
+            clauses.append("operator = ?")
+            params.append(operator)
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return int(self.db.scalar(f"SELECT COUNT(*) FROM task {where}", params, 0))
+
+    def get_detailed(self, task_id: str) -> dict[str, Any] | None:
+        """返回任务关联的图片、检测记录、复核与报告信息。"""
+        row = self.db.query_one(
+            """
+            SELECT t.*, i.file_path, i.width, i.height, i.source, i.case_id,
+                   d.verdict, d.confidence, d.model_version, d.created_at AS detected_at,
+                   rv.review_id, rv.reviewer, rv.final_verdict, rv.note AS review_note,
+                   rp.report_id, rp.report_no
+              FROM task t
+              JOIN image i ON i.image_hash = t.image_hash
+              LEFT JOIN detection d ON d.detection_id = t.detection_id
+              LEFT JOIN review rv ON rv.detection_id = t.detection_id
+              LEFT JOIN report rp ON rp.detection_id = t.detection_id
+             WHERE t.task_id = ?
+            """,
+            (task_id,),
+        )
+        return row
+
+
+class DetectionRepository:
+    """检测记录表（detection）读写与条件查询。"""
+
+    RECORD_SELECT = """
+        SELECT d.detection_id, d.image_hash, d.verdict, d.confidence, d.model_version, d.created_at,
+               i.file_path, i.width, i.height, i.source, i.case_id, i.created_at AS image_created_at,
+               t.task_id, t.operator,
+               rv.review_id, rv.reviewer, rv.final_verdict, rv.note AS review_note,
+               rv.created_at AS reviewed_at, rv.updated_at AS review_updated_at,
+               rp.report_id, rp.report_no
+          FROM detection d
+          JOIN image i ON i.image_hash = d.image_hash
+          LEFT JOIN task t ON t.detection_id = d.detection_id
+          LEFT JOIN review rv ON rv.detection_id = d.detection_id
+          LEFT JOIN report rp ON rp.detection_id = d.detection_id
+    """
+
+    def __init__(self, db: Database | None = None) -> None:
+        self.db = db or get_database()
+
+    def insert(
+        self,
+        image_hash: str,
+        verdict: str,
+        confidence: float,
+        model_version: str,
+        created_at: str | None = None,
+    ) -> dict[str, Any]:
+        detection_id = self.db.execute(
+            """
+            INSERT INTO detection (image_hash, verdict, confidence, model_version, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (image_hash, verdict, float(confidence), model_version, created_at or now_db_time()),
+        )
+        return self.get(detection_id)  # type: ignore[return-value]
+
+    def get(self, detection_id: int) -> dict[str, Any] | None:
+        return self.db.query_one("SELECT * FROM detection WHERE detection_id = ?", (int(detection_id),))
+
+    def get_detailed(self, detection_id: int) -> dict[str, Any] | None:
+        return self.db.query_one(
+            f"{self.RECORD_SELECT} WHERE d.detection_id = ?",
+            (int(detection_id),),
+        )
+
+    @staticmethod
+    def _record_filters(
+        *,
+        verdict: str | None = None,
+        model_version: str | None = None,
+        operator: str | None = None,
+        image_hash: str | None = None,
+        source: str | None = None,
+        keyword: str | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        confidence_below: float | None = None,
+        pending_review: bool = False,
+        reviewed: bool | None = None,
+    ) -> tuple[str, list[Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if verdict:
+            clauses.append("d.verdict = ?")
+            params.append(verdict)
+        if model_version:
+            clauses.append("d.model_version = ?")
+            params.append(model_version)
+        if operator:
+            clauses.append("t.operator = ?")
+            params.append(operator)
+        if image_hash:
+            clauses.append("d.image_hash = ?")
+            params.append(image_hash)
+        if source:
+            clauses.append("i.source = ?")
+            params.append(source)
+        if keyword:
+            like = f"%{keyword}%"
+            clauses.append("(d.image_hash LIKE ? OR i.file_path LIKE ? OR t.task_id LIKE ? OR t.operator LIKE ?)")
+            params.extend([like, like, like, like])
+        if start_time:
+            clauses.append("d.created_at >= ?")
+            params.append(start_time)
+        if end_time:
+            clauses.append("d.created_at <= ?")
+            params.append(end_time)
+        if confidence_below is not None:
+            clauses.append("d.confidence < ?")
+            params.append(float(confidence_below))
+        if pending_review:
+            clauses.append("rv.review_id IS NULL")
+            if confidence_below is None:
+                clauses.append("d.confidence < ?")
+                params.append(0.85)
+        if reviewed is True:
+            clauses.append("rv.review_id IS NOT NULL")
+        elif reviewed is False:
+            clauses.append("rv.review_id IS NULL")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return where, params
+
+    def list_records(
+        self,
+        *,
+        verdict: str | None = None,
+        model_version: str | None = None,
+        operator: str | None = None,
+        image_hash: str | None = None,
+        source: str | None = None,
+        keyword: str | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        confidence_below: float | None = None,
+        pending_review: bool = False,
+        reviewed: bool | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        where, params = self._record_filters(
+            verdict=verdict,
+            model_version=model_version,
+            operator=operator,
+            image_hash=image_hash,
+            source=source,
+            keyword=keyword,
+            start_time=start_time,
+            end_time=end_time,
+            confidence_below=confidence_below,
+            pending_review=pending_review,
+            reviewed=reviewed,
+        )
+        params.extend([max(1, limit), max(0, offset)])
+        return self.db.query_all(
+            f"{self.RECORD_SELECT} {where} ORDER BY d.detection_id DESC LIMIT ? OFFSET ?",
+            params,
+        )
+
+    def count_records(
+        self,
+        *,
+        verdict: str | None = None,
+        model_version: str | None = None,
+        operator: str | None = None,
+        image_hash: str | None = None,
+        source: str | None = None,
+        keyword: str | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        confidence_below: float | None = None,
+        pending_review: bool = False,
+        reviewed: bool | None = None,
+    ) -> int:
+        where, params = self._record_filters(
+            verdict=verdict,
+            model_version=model_version,
+            operator=operator,
+            image_hash=image_hash,
+            source=source,
+            keyword=keyword,
+            start_time=start_time,
+            end_time=end_time,
+            confidence_below=confidence_below,
+            pending_review=pending_review,
+            reviewed=reviewed,
+        )
+        count = self.db.scalar(
+            f"""
+            SELECT COUNT(*)
+              FROM detection d
+              JOIN image i ON i.image_hash = d.image_hash
+              LEFT JOIN task t ON t.detection_id = d.detection_id
+              LEFT JOIN review rv ON rv.detection_id = d.detection_id
+              {where}
+            """,
+            params,
+            0,
+        )
+        return int(count)
+
+    def list_by_image(self, image_hash: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.db.query_all(
+            "SELECT * FROM detection WHERE image_hash = ? ORDER BY detection_id DESC LIMIT ?",
+            (image_hash, max(1, limit)),
+        )
+        return rows
+
+    def latest(self, limit: int = 10) -> list[dict[str, Any]]:
+        return self.db.query_all(
+            "SELECT * FROM detection ORDER BY detection_id DESC LIMIT ?",
+            (max(1, limit),),
+        )
+
+
+class ReviewRepository:
+    """人工复核表（review）读写。"""
+
+    def __init__(self, db: Database | None = None) -> None:
+        self.db = db or get_database()
+
+    def upsert(
+        self,
+        detection_id: int,
+        reviewer: str,
+        final_verdict: str,
+        note: str = "",
+    ) -> dict[str, Any]:
+        now = now_db_time()
+        self.db.execute(
+            """
+            INSERT INTO review (detection_id, reviewer, final_verdict, note, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(detection_id) DO UPDATE SET
+                reviewer = excluded.reviewer,
+                final_verdict = excluded.final_verdict,
+                note = excluded.note,
+                updated_at = excluded.updated_at
+            """,
+            (int(detection_id), reviewer, final_verdict, note, now, now),
+        )
+        return self.get_by_detection(int(detection_id))  # type: ignore[return-value]
+
+    def get(self, review_id: int) -> dict[str, Any] | None:
+        return self.db.query_one("SELECT * FROM review WHERE review_id = ?", (int(review_id),))
+
+    def get_by_detection(self, detection_id: int) -> dict[str, Any] | None:
+        return self.db.query_one("SELECT * FROM review WHERE detection_id = ?", (int(detection_id),))
+
+    def list_reviews(self, *, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+        return self.db.query_all(
+            "SELECT * FROM review ORDER BY review_id DESC LIMIT ? OFFSET ?",
+            (max(1, limit), max(0, offset)),
+        )
+
+    def count(self) -> int:
+        return int(self.db.scalar("SELECT COUNT(*) FROM review", (), 0))
+
+
+class ReportRepository:
+    """检测报告表（report）读写。"""
+
+    DETAIL_SELECT = """
+        SELECT rp.*, d.image_hash, d.verdict, d.confidence, d.model_version, d.created_at AS detected_at,
+               i.file_path, i.width, i.height, i.source, i.case_id, i.created_at AS image_created_at,
+               t.task_id, t.operator,
+               rv.review_id, rv.reviewer, rv.final_verdict, rv.note AS review_note,
+               rv.updated_at AS review_updated_at
+          FROM report rp
+          JOIN detection d ON d.detection_id = rp.detection_id
+          JOIN image i ON i.image_hash = d.image_hash
+          LEFT JOIN task t ON t.detection_id = d.detection_id
+          LEFT JOIN review rv ON rv.detection_id = d.detection_id
+    """
+
+    def __init__(self, db: Database | None = None) -> None:
+        self.db = db or get_database()
+
+    def create(
+        self,
+        detection_id: int,
+        report_no: str,
+        title: str,
+        content_hash: str,
+        created_by: str,
+        *,
+        json_path: str = "",
+        pdf_path: str = "",
+    ) -> dict[str, Any]:
+        report_id = self.db.execute(
+            """
+            INSERT INTO report (detection_id, report_no, title, content_hash, json_path, pdf_path, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(detection_id),
+                report_no,
+                title,
+                content_hash,
+                json_path,
+                pdf_path,
+                created_by,
+                now_db_time(),
+            ),
+        )
+        return self.get(report_id)  # type: ignore[return-value]
+
+    def get(self, report_id: int) -> dict[str, Any] | None:
+        return self.db.query_one("SELECT * FROM report WHERE report_id = ?", (int(report_id),))
+
+    def get_by_detection(self, detection_id: int) -> dict[str, Any] | None:
+        return self.db.query_one("SELECT * FROM report WHERE detection_id = ?", (int(detection_id),))
+
+    def get_by_no(self, report_no: str) -> dict[str, Any] | None:
+        return self.db.query_one("SELECT * FROM report WHERE report_no = ?", (report_no,))
+
+    def get_detailed(self, report_id: int) -> dict[str, Any] | None:
+        return self.db.query_one(f"{self.DETAIL_SELECT} WHERE rp.report_id = ?", (int(report_id),))
+
+    def update_paths(
+        self,
+        report_id: int,
+        *,
+        json_path: str | None = None,
+        pdf_path: str | None = None,
+    ) -> dict[str, Any]:
+        fields: list[str] = []
+        params: list[Any] = []
+        if json_path is not None:
+            fields.append("json_path = ?")
+            params.append(json_path)
+        if pdf_path is not None:
+            fields.append("pdf_path = ?")
+            params.append(pdf_path)
+        if fields:
+            params.append(int(report_id))
+            self.db.execute_rowcount(f"UPDATE report SET {', '.join(fields)} WHERE report_id = ?", params)
+        record = self.get(report_id)
+        if record is None:
+            raise NotFoundError(f"报告不存在: {report_id}")
+        return record
+
+    def list_reports(
+        self,
+        *,
+        created_by: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        if created_by:
+            return self.db.query_all(
+                "SELECT * FROM report WHERE created_by = ? ORDER BY report_id DESC LIMIT ? OFFSET ?",
+                (created_by, max(1, limit), max(0, offset)),
+            )
+        return self.db.query_all(
+            "SELECT * FROM report ORDER BY report_id DESC LIMIT ? OFFSET ?",
+            (max(1, limit), max(0, offset)),
+        )
+
+    def count(self, created_by: str | None = None) -> int:
+        if created_by:
+            return int(self.db.scalar("SELECT COUNT(*) FROM report WHERE created_by = ?", (created_by,), 0))
+        return int(self.db.scalar("SELECT COUNT(*) FROM report", (), 0))
