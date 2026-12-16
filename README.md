@@ -104,10 +104,15 @@ streamlit run app/web/app.py --server.port 8501
 
 ```bash
 # 生成合成伪造数据集（copy / splice / noise / color 四类伪造方法）
-python3 scripts/generate_dataset.py --output data/datasets/synthetic --per-class 600 --seed 42
+# 本次实验使用：训练集每类 80 张、验证集每类 25 张、测试集每类 30 张，共 270 张
+python3 scripts/generate_dataset.py --output data/datasets/synthetic \
+    --train-per-class 80 --val-per-class 25 --test-per-class 30 --size 384 --seed 42 --clear
 
-# 公开数据集（CASIA / coverage / IMD2020）下载与整理说明
-python3 scripts/download_dataset.py --help
+# 公开数据集（CASIA / coverage / IMD2020）下载说明与整理脚本
+python3 scripts/download_dataset.py list
+python3 scripts/download_dataset.py info --name coverage
+python3 scripts/download_dataset.py organize --real-dir data/raw/real --fake-dir data/raw/fake \
+    --output data/datasets/public_subset --max-per-class 400
 ```
 
 ## 模型训练与评估
@@ -117,13 +122,40 @@ python3 scripts/download_dataset.py --help
 python3 -m app.training.runner train --backbone efficientnet_b0 --img-size 256 --epochs 20
 
 # 测试集评估
-python3 -m app.training.runner evaluate --checkpoint checkpoints/efficientnet_b0_best.pt
+python3 -m app.training.runner evaluate --checkpoint checkpoints/efficientnet_b0_best.pt --split test
 
 # 一键运行 E1/E2/E3 对比实验
-python3 scripts/run_experiments.py
+python3 scripts/run_experiments.py --experiments E1 E2 E3 --num-workers 0 --device cpu
 ```
 
-实验结果写入 `runs/` 目录，包含指标 JSON 与曲线数据。
+实验结果写入 `runs/` 目录，包含每次实验的 `metrics.json`、`history.json` 以及汇总文件
+`runs/experiments_summary.json`。本次真实训练得到的主要结果如下（测试集 60 张，阈值 0.5）：
+
+| 实验 | 配置 | Accuracy | F1 | AUC | 单图模型时延 |
+| --- | --- | --- | --- | --- | --- |
+| E1 | EfficientNet-B0 / 256 / 完整增强 | 0.9667 | 0.9667 | 0.9956 | 25.69 ms |
+| E1 | ResNet18 / 256 / 完整增强 | 0.9500 | 0.9508 | 0.9789 | 37.65 ms |
+| E1 | Xception（自实现、随机初始化）/ 256 | 0.5000 | 0.0000 | 0.5061 | 105.25 ms |
+| E2 | EfficientNet-B0 / 224 / 完整增强 | 0.9500 | 0.9492 | 0.9944 | 24.18 ms |
+| E2 | EfficientNet-B0 / 320 / 完整增强 | **0.9833** | **0.9831** | **1.0000** | 38.90 ms |
+| E3 | EfficientNet-B0 / 320 / 仅水平翻转 | 0.9500 | 0.9474 | 0.9967 | 38.01 ms |
+
+> 说明：torchvision 未提供 Xception 的 ImageNet 预训练权重，该骨干在本实验中采用随机初始化，
+> 在 CPU 小样本条件下未能收敛，表中如实记录。
+
+最终系统激活的模型版本为 `v1`：EfficientNet-B0、输入 320×320、完整增强，权重文件为
+`checkpoints/efficientnet_b0_best.pt`（不纳入版本库，由训练脚本生成）。配置中同时注册了 `v2`
+（EfficientNet-B0 / 256）与 `v3`（ResNet18 / 256）两个对比版本，供管理员在后台切换。
+
+## 性能基准
+
+```bash
+# 使用当前激活模型测量 CPU 端到端单图时延与批量吞吐
+python3 scripts/benchmark.py --limit 60
+```
+
+本次实测（4 线程）：单图端到端时延中位数 47.88 ms、P95 82.1 ms；批量吞吐 19.01 张/秒，
+结果写入 `runs/benchmark.json`。
 
 ## 评测指标与验收目标
 
@@ -145,12 +177,31 @@ python3 scripts/run_experiments.py
 ## 测试
 
 ```bash
-# 运行全部测试
+# 运行全部测试（本次实测 68 passed）
 pytest -q
 
-# 运行指定测试文件
-pytest tests/test_detect.py -q
+# 真实权重端到端联调冒烟（临时数据库，不污染 data/）
+python3 scripts/e2e_smoke.py
 ```
+
+测试文件说明：`test_auth.py` 与 `test_audit.py` 覆盖 F1/F9，`test_import.py` 与
+`test_preprocess.py` 覆盖 F2/F3，`test_models.py`、`test_dataset.py`、`test_training.py`、
+`test_experiments.py` 覆盖模型与训练评估，`test_services.py` 与 `test_reports.py` 覆盖
+F4-F8，`test_predictor.py` 验证真实小模型推理链路，`test_api.py` 覆盖 I1-I6 与 T1-T5
+验收用例。
+
+## 报告与图表
+
+```bash
+# 依据真实实验数据生成报告图表（Noto Sans CJK SC）
+python3 scripts/make_figures.py
+
+# 生成《专业综合拓展报告》并自动校验目录页码与参考文献引用次数
+python3 scripts/build_extended_report.py
+```
+
+报告输出在 `docs/` 目录，图表输出在 `docs/figures/`；生成脚本依赖 LibreOffice
+（`soffice`）与 `pdftotext` 做 PDF 页码核对。
 
 ## 权限与角色
 

@@ -86,7 +86,7 @@ def draw_box(ax, x, y, width, height, text, facecolor="#edf2f7", edgecolor="#2b6
     return box
 
 
-def draw_arrow(ax, start, end, color="#4a5568", text: str | None = None):
+def draw_arrow(ax, start, end, color="#4a5568", text: str | None = None, label_offset: tuple[float, float] = (0.0, 0.015)):
     arrow = FancyArrowPatch(
         start,
         end,
@@ -99,9 +99,9 @@ def draw_arrow(ax, start, end, color="#4a5568", text: str | None = None):
     )
     ax.add_patch(arrow)
     if text:
-        mid_x = (start[0] + end[0]) / 2
-        mid_y = (start[1] + end[1]) / 2
-        ax.text(mid_x, mid_y + 0.015, text, ha="center", va="bottom", fontsize=7.5, color="#4a5568")
+        mid_x = (start[0] + end[0]) / 2 + label_offset[0]
+        mid_y = (start[1] + end[1]) / 2 + label_offset[1]
+        ax.text(mid_x, mid_y, text, ha="center", va="bottom", fontsize=7.5, color="#4a5568")
 
 
 def figure_architecture(output: Path) -> Path:
@@ -134,31 +134,31 @@ def figure_architecture(output: Path) -> Path:
 
 
 def figure_database(output: Path) -> Path:
-    fig, ax = plt.subplots(figsize=(11, 7))
+    fig, ax = plt.subplots(figsize=(11, 7.4))
     ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
+    ax.set_ylim(0, 1.08)
     ax.axis("off")
     boxes = {
-        "user 用户表": (0.02, 0.72, 0.22, 0.17, "user_id PK\nusername UNIQUE\npassword_hash / role\nis_active"),
-        "session 会话表": (0.02, 0.38, 0.22, 0.17, "token_hash PK\nuser_id FK → user\nexpires_at / revoked_at"),
+        "user 用户表": (0.02, 0.70, 0.22, 0.17, "user_id PK\nusername UNIQUE\npassword_hash / role\nis_active"),
+        "session 会话表": (0.02, 0.37, 0.22, 0.17, "token_hash PK\nuser_id FK → user\nexpires_at / revoked_at"),
         "case_record 案件表": (0.02, 0.05, 0.22, 0.17, "case_id PK\ncase_no UNIQUE\nstatus / created_by"),
-        "image 图片表": (0.35, 0.58, 0.26, 0.20, "image_hash PK (SHA-256)\nfile_path / width / height\nsource / case_id FK\ncreated_at"),
+        "image 图片表": (0.35, 0.56, 0.26, 0.20, "image_hash PK (SHA-256)\nfile_path / width / height\nsource / case_id FK\ncreated_at"),
         "detection 检测表": (0.35, 0.20, 0.26, 0.22, "detection_id PK\nimage_hash FK → image\nverdict / confidence\nmodel_version / created_at"),
-        "task 任务表": (0.68, 0.62, 0.28, 0.19, "task_id PK (T+16hex)\nimage_hash FK · detection_id FK\noperator / status / error"),
-        "review 复核表": (0.68, 0.34, 0.28, 0.16, "review_id PK\ndetection_id FK UNIQUE\nreviewer / final_verdict / note"),
-        "report 报告表": (0.68, 0.06, 0.28, 0.16, "report_id PK\ndetection_id FK UNIQUE\nreport_no / content_hash"),
-        "audit 审计表": (0.35, 0.88, 0.26, 0.10, "log_id PK · operator · action · target · result · created_at"),
+        "task 任务表": (0.70, 0.60, 0.28, 0.19, "task_id PK (T+16hex)\nimage_hash FK · detection_id FK\noperator / status / error"),
+        "review 复核表": (0.70, 0.34, 0.28, 0.16, "review_id PK\ndetection_id FK UNIQUE\nreviewer / final_verdict / note"),
+        "report 报告表": (0.70, 0.06, 0.28, 0.16, "report_id PK\ndetection_id FK UNIQUE\nreport_no / content_hash"),
+        "audit 审计表": (0.35, 0.84, 0.26, 0.13, "log_id PK\noperator · action · target\nresult · created_at"),
     }
     for title, (x, y, w, h, detail) in boxes.items():
-        draw_box(ax, x, y, w, h, f"{title}\n{detail}", facecolor="#f7fafc", edgecolor="#2b6cb0", fontsize=8.2)
-    draw_arrow(ax, (0.24, 0.80), (0.35, 0.68), text="1:N 关联")
-    draw_arrow(ax, (0.24, 0.44), (0.35, 0.64), text="登录会话")
-    draw_arrow(ax, (0.61, 0.72), (0.68, 0.72), text="1:N")
-    draw_arrow(ax, (0.48, 0.58), (0.48, 0.42), text="1:N (image_hash)")
-    draw_arrow(ax, (0.61, 0.30), (0.68, 0.40), text="1:1 复核")
-    draw_arrow(ax, (0.61, 0.26), (0.68, 0.14), text="1:1 报告")
-    draw_arrow(ax, (0.24, 0.14), (0.35, 0.62), text="归案")
-    ax.text(0.5, 0.99, "SQLite 数据表关系（10 张表）", ha="center", va="top", fontsize=14, fontweight="bold")
+        draw_box(ax, x, y, w, h, f"{title}\n{detail}", facecolor="#f7fafc", edgecolor="#2b6cb0", fontsize=8.0)
+    draw_arrow(ax, (0.24, 0.78), (0.35, 0.68), text="1:N 关联")
+    draw_arrow(ax, (0.24, 0.44), (0.35, 0.62), text="登录会话", label_offset=(-0.02, 0.02))
+    draw_arrow(ax, (0.61, 0.70), (0.70, 0.70), text="1:N")
+    draw_arrow(ax, (0.48, 0.56), (0.48, 0.42), text="1:N (image_hash)")
+    draw_arrow(ax, (0.61, 0.31), (0.70, 0.40), text="1:1 复核", label_offset=(0.02, 0.03))
+    draw_arrow(ax, (0.61, 0.26), (0.70, 0.14), text="1:1 报告", label_offset=(-0.05, -0.04))
+    draw_arrow(ax, (0.24, 0.14), (0.35, 0.60), text="归案", label_offset=(-0.02, 0.0))
+    ax.text(0.5, 1.06, "SQLite 数据表关系（10 张表）", ha="center", va="top", fontsize=14, fontweight="bold")
     path = output / "fig2_database.png"
     fig.savefig(path)
     plt.close(fig)
@@ -234,7 +234,10 @@ def figure_training_curve(runs_dir: Path, best_entry: dict[str, Any], output: Pa
     if best_epoch:
         ax1.axvline(best_epoch, linestyle=":", color="#718096", alpha=0.8)
         ax1.text(best_epoch + 0.2, max(val_loss) * 0.95, f"最优权重 epoch {best_epoch}", fontsize=8, color="#4a5568")
-    ax1.set_title(f"最优模型训练曲线（{best_entry.get('backbone_display') or best_entry.get('backbone')}，输入 256）")
+    ax1.set_title(
+        f"最优模型训练曲线（{best_entry.get('backbone_display') or best_entry.get('backbone')}，"
+        f"输入 {best_entry.get('img_size')}）"
+    )
     path = output / "fig4_training_curve.png"
     fig.savefig(path)
     plt.close(fig)
