@@ -27,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="输出目录（默认 data/datasets/synthetic）",
     )
     parser.add_argument("--per-class", type=int, default=300, help="每个划分中每类（真实/伪造）的样本数")
+    parser.add_argument("--train-per-class", type=int, default=None, help="训练集每类样本数（覆盖 --per-class 划分）")
+    parser.add_argument("--val-per-class", type=int, default=None, help="验证集每类样本数")
+    parser.add_argument("--test-per-class", type=int, default=None, help="测试集每类样本数")
     parser.add_argument("--size", type=int, default=384, help="底图边长（像素）")
     parser.add_argument("--seed", type=int, default=42, help="随机种子")
     parser.add_argument("--val-split", type=float, default=0.15, help="验证集比例")
@@ -68,6 +71,9 @@ def main(argv: list[str] | None = None) -> int:
         jpeg_quality_range=(args.quality_min, args.quality_max),
         clear=args.clear,
         progress=progress,
+        train_per_class=args.train_per_class,
+        val_per_class=args.val_per_class,
+        test_per_class=args.test_per_class,
     )
     print("\n生成完成：")
     print(f"  输出目录: {output_dir}")

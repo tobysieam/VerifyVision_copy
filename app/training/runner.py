@@ -56,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     train_parser.add_argument("--runs-dir", default=None, help="实验记录目录")
     train_parser.add_argument("--early-stop-patience", type=int, default=None)
     train_parser.add_argument("--scheduler-patience", type=int, default=None)
+    train_parser.add_argument("--num-threads", type=int, default=None, help="PyTorch CPU 线程数（0 表示沿用默认）")
     train_parser.add_argument("--no-test", action="store_true", help="训练结束后不评估 test 划分")
     _add_common_runtime_args(train_parser)
 
@@ -89,6 +90,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         "runs_dir": args.runs_dir,
         "early_stop_patience": args.early_stop_patience,
         "scheduler_patience": args.scheduler_patience,
+        "num_threads": args.num_threads,
         "evaluate_test": False if args.no_test else None,
     }
     config = TrainingConfig.from_settings(settings, **overrides)

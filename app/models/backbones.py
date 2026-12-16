@@ -117,22 +117,22 @@ class XceptionResidualBlock(nn.Module):
         layers: list[nn.Module] = []
         channels = in_channels
         if start_with_relu:
-            layers.append(nn.ReLU(inplace=True))
+            layers.append(nn.ReLU(inplace=False))
         if grow_first:
             layers.append(SeparableConv2d(in_channels, out_channels, stride=stride))
             layers.append(nn.BatchNorm2d(out_channels))
-            layers.append(nn.ReLU(inplace=True))
+            layers.append(nn.ReLU(inplace=False))
             channels = out_channels
             for _ in range(repeats - 1):
                 layers.append(SeparableConv2d(channels, out_channels, stride=1))
                 layers.append(nn.BatchNorm2d(out_channels))
-                layers.append(nn.ReLU(inplace=True))
+                layers.append(nn.ReLU(inplace=False))
         else:
             for index in range(repeats):
                 block_stride = stride if index == 0 else 1
                 layers.append(SeparableConv2d(channels, out_channels, stride=block_stride))
                 layers.append(nn.BatchNorm2d(out_channels))
-                layers.append(nn.ReLU(inplace=True))
+                layers.append(nn.ReLU(inplace=False))
                 channels = out_channels
         # 去掉最后一个 ReLU，残差相加后再激活
         if isinstance(layers[-1], nn.ReLU):

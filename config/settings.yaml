@@ -47,9 +47,19 @@ models:
   versions:
     - version: "v1"
       backbone: "efficientnet_b0"
-      input_size: 256
+      input_size: 320
       weights: "checkpoints/efficientnet_b0_best.pt"
-      description: "EfficientNet-B0 基线模型"
+      description: "EfficientNet-B0 最优模型（E2 输入 320，完整增强，测试集 Acc 0.9833 / F1 0.9831）"
+    - version: "v2"
+      backbone: "efficientnet_b0"
+      input_size: 256
+      weights: "checkpoints/e1_efficientnet_b0_256_full_best.pt"
+      description: "EfficientNet-B0 基线模型（输入 256，测试集 Acc 0.9667 / F1 0.9667）"
+    - version: "v3"
+      backbone: "resnet18"
+      input_size: 256
+      weights: "checkpoints/e1_resnet18_256_full_best.pt"
+      description: "ResNet18 对比模型（输入 256，测试集 Acc 0.9500 / F1 0.9508）"
 
 training:
   seed: 42

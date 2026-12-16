@@ -65,6 +65,8 @@ class TrainingConfig:
     runs_dir: str = "runs"
     run_name: str = ""
     evaluate_test: bool = True
+    channels_last: bool = True
+    num_threads: int = 0
 
     @classmethod
     def from_settings(cls, settings: Any, **overrides: Any) -> "TrainingConfig":
@@ -144,6 +146,7 @@ def train_one_epoch(
     *,
     threshold: float = DEFAULT_THRESHOLD,
     grad_clip: float = 5.0,
+    channels_last: bool = False,
 ) -> dict[str, Any]:
     """训练一个 epoch，返回平均损失与准确率。"""
     model.train()
@@ -152,6 +155,8 @@ def train_one_epoch(
     total = 0
     for images, labels in loader:
         images = images.to(device)
+        if channels_last:
+            images = images.to(memory_format=torch.channels_last)
         labels = labels.to(device).float()
         optimizer.zero_grad(set_to_none=True)
         logits = model(images)
@@ -179,6 +184,8 @@ def collect_predictions(
     model: nn.Module,
     loader: DataLoader,
     device: torch.device,
+    *,
+    channels_last: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """在给定数据集上收集真实标签与伪造概率。"""
     model.eval()
@@ -186,6 +193,8 @@ def collect_predictions(
     all_probs: list[np.ndarray] = []
     for images, labels in loader:
         images = images.to(device)
+        if channels_last:
+            images = images.to(memory_format=torch.channels_last)
         logits = model(images)
         probs = torch.sigmoid(logits).detach().cpu().numpy()
         all_probs.append(probs)
@@ -204,6 +213,7 @@ def evaluate_loader(
     device: torch.device,
     *,
     threshold: float = DEFAULT_THRESHOLD,
+    channels_last: bool = False,
 ) -> dict[str, Any]:
     """在验证集或测试集上计算损失与完整分类指标。"""
     model.eval()
@@ -212,12 +222,14 @@ def evaluate_loader(
     with torch.no_grad():
         for images, labels in loader:
             images = images.to(device)
+            if channels_last:
+                images = images.to(memory_format=torch.channels_last)
             labels = labels.to(device).float()
             logits = model(images)
             loss = criterion(logits, labels)
             total_loss += float(loss.item()) * images.size(0)
             total += images.size(0)
-    y_true, y_prob = collect_predictions(model, loader, device)
+    y_true, y_prob = collect_predictions(model, loader, device, channels_last=channels_last)
     metrics = binary_classification_metrics(y_true, y_prob, threshold=threshold)
     metrics["loss"] = round(total_loss / max(1, total), 4)
     return metrics
@@ -235,6 +247,8 @@ def train_model(
 
         settings = get_settings()
     settings.ensure_directories()
+    if int(config.num_threads or 0) > 0:
+        torch.set_num_threads(int(config.num_threads))
     set_seed(config.seed)
     device = resolve_device(config.device)
     run_name = config.default_run_name()
@@ -261,6 +275,8 @@ def train_model(
 
     model = build_model(config.backbone, pretrained=config.pretrained)
     model.to(device)
+    if config.channels_last:
+        model = model.to(memory_format=torch.channels_last)
     parameters = count_parameters(model)
     criterion = nn.BCEWithLogitsLoss()
     optimizer = torch.optim.Adam(
@@ -295,6 +311,7 @@ def train_model(
             device,
             threshold=config.threshold,
             grad_clip=config.grad_clip,
+            channels_last=config.channels_last,
         )
         val_metrics = evaluate_loader(
             model,
@@ -302,6 +319,7 @@ def train_model(
             criterion,
             device,
             threshold=config.threshold,
+            channels_last=config.channels_last,
         )
         scheduler.step(val_metrics["loss"])
         duration = round(time.perf_counter() - epoch_start, 3)
@@ -350,12 +368,15 @@ def train_model(
     best_val_metrics = best["metrics"]
     if config.evaluate_test and "test" in loaders and checkpoint_path.exists():
         best_model, _ = load_checkpoint(checkpoint_path, device=device)
+        if config.channels_last:
+            best_model = best_model.to(memory_format=torch.channels_last)
         test_metrics = evaluate_loader(
             best_model,
             loaders["test"],
             criterion,
             device,
             threshold=config.threshold,
+            channels_last=config.channels_last,
         )
         _write_json(runs_dir / "test_metrics.json", test_metrics)
 

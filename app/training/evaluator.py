@@ -55,7 +55,15 @@ def evaluate_checkpoint(
         augmentation=False,
     )
     criterion = nn.BCEWithLogitsLoss()
-    metrics = evaluate_loader(model, loader, criterion, target_device, threshold=eval_threshold)
+    model = model.to(memory_format=torch.channels_last)
+    metrics = evaluate_loader(
+        model,
+        loader,
+        criterion,
+        target_device,
+        threshold=eval_threshold,
+        channels_last=True,
+    )
     result = {
         "checkpoint": str(Path(checkpoint_path)),
         "backbone": backbone,
@@ -105,7 +113,8 @@ def collect_split_predictions(
         shuffle=False,
         augmentation=False,
     )
-    y_true, y_prob = collect_predictions(model, loader, target_device)
+    model = model.to(memory_format=torch.channels_last)
+    y_true, y_prob = collect_predictions(model, loader, target_device, channels_last=True)
     paths = [str(sample.path) for sample in samples]
     predictions = [
         {

@@ -60,12 +60,12 @@ def generate_real_image(rng: np.random.Generator, size: int = 384) -> np.ndarray
     wave = np.sin(xx * frequency + yy * frequency * 0.7 + phase) * float(rng.uniform(3.0, 9.0))
     canvas += wave[..., None]
 
-    # 随机几何物体
-    shape_count = int(rng.integers(6, 13))
+    # 随机几何物体（低透明度叠加，保持自然背景的连续性）
+    shape_count = int(rng.integers(4, 9))
     for _ in range(shape_count):
         kind = str(rng.choice(["ellipse", "rect", "triangle", "line"]))
         color = _random_color(rng)
-        alpha = float(rng.uniform(0.55, 0.92))
+        alpha = float(rng.uniform(0.22, 0.58))
         layer = np.zeros((height, width, 3), dtype=np.uint8)
         mask = np.zeros((height, width), dtype=np.uint8)
         if kind == "ellipse":
@@ -104,8 +104,8 @@ def generate_real_image(rng: np.random.Generator, size: int = 384) -> np.ndarray
     return np.clip(canvas, 0, 255).astype(np.uint8)
 
 
-def _feathered_mask(shape: tuple[int, int], rng: np.random.Generator, *, min_frac: float = 0.18,
-                    max_frac: float = 0.36) -> np.ndarray:
+def _feathered_mask(shape: tuple[int, int], rng: np.random.Generator, *, min_frac: float = 0.20,
+                    max_frac: float = 0.40) -> np.ndarray:
     """生成羽化后的矩形或椭圆局部区域掩膜。"""
     height, width = shape
     region_h = max(8, int(rng.uniform(min_frac, max_frac) * height))
@@ -119,7 +119,7 @@ def _feathered_mask(shape: tuple[int, int], rng: np.random.Generator, *, min_fra
         cv2.ellipse(mask, center, axes, 0, 0, 360, 255, -1)
     else:
         cv2.rectangle(mask, (left, top), (left + region_w, top + region_h), 255, -1)
-    blur = max(1.0, min(region_h, region_w) * 0.08)
+    blur = max(1.0, min(region_h, region_w) * 0.05)
     mask_float = cv2.GaussianBlur(mask, (0, 0), sigmaX=blur).astype(np.float32) / 255.0
     return np.clip(mask_float, 0.0, 1.0)
 
@@ -139,8 +139,9 @@ def apply_copy_move(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         if distance > 0.3 * min(height, width):
             break
     patch = result[source_y:source_y + region_h, source_x:source_x + region_w].copy()
-    gain = float(rng.uniform(0.96, 1.04))
-    patch = np.clip(patch * gain, 0, 255)
+    gain = float(rng.uniform(0.88, 1.15))
+    offset = float(rng.uniform(-10.0, 10.0))
+    patch = np.clip(patch * gain + offset, 0, 255)
     mask = np.zeros((region_h, region_w), dtype=np.float32)
     cv2.ellipse(
         mask,
@@ -148,7 +149,7 @@ def apply_copy_move(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         (max(4, int(region_w * 0.44)), max(4, int(region_h * 0.44))),
         0, 0, 360, 1.0, -1,
     )
-    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=5.0)[..., None]
+    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=2.5)[..., None]
     region = result[target_y:target_y + region_h, target_x:target_x + region_w]
     result[target_y:target_y + region_h, target_x:target_x + region_w] = region * (1.0 - mask) + patch * mask
     return np.clip(result, 0, 255).astype(np.uint8)
@@ -166,8 +167,8 @@ def apply_splice(image: np.ndarray, donor: np.ndarray, rng: np.random.Generator)
     target_y = int(rng.integers(0, max(1, height - region_h)))
     target_x = int(rng.integers(0, max(1, width - region_w)))
     patch = donor_resized[source_y:source_y + region_h, source_x:source_x + region_w].astype(np.float32)
-    # 轻微色彩迁移，使拼接块与原图分布更接近
-    patch += float(rng.uniform(-8.0, 8.0))
+    # 轻微色彩与对比度调整，使拼接块边界更清晰
+    patch = patch * float(rng.uniform(0.86, 1.14)) + float(rng.uniform(-14.0, 14.0))
     patch = np.clip(patch, 0, 255)
     mask = np.zeros((region_h, region_w), dtype=np.float32)
     cv2.ellipse(
@@ -176,7 +177,7 @@ def apply_splice(image: np.ndarray, donor: np.ndarray, rng: np.random.Generator)
         (max(4, int(region_w * 0.45)), max(4, int(region_h * 0.45))),
         0, 0, 360, 1.0, -1,
     )
-    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=5.0)[..., None]
+    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=2.5)[..., None]
     region = result[target_y:target_y + region_h, target_x:target_x + region_w]
     result[target_y:target_y + region_h, target_x:target_x + region_w] = region * (1.0 - mask) + patch * mask
     return np.clip(result, 0, 255).astype(np.uint8)
@@ -186,7 +187,7 @@ def apply_noise(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     """局部噪声篡改。"""
     result = image.astype(np.float32)
     mask = _feathered_mask(result.shape[:2], rng)[..., None]
-    sigma = float(rng.uniform(12.0, 28.0))
+    sigma = float(rng.uniform(20.0, 38.0))
     noise = rng.normal(0.0, sigma, result.shape).astype(np.float32)
     result = result + noise * mask
     return np.clip(result, 0, 255).astype(np.uint8)
@@ -197,10 +198,10 @@ def apply_color(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     result = image.astype(np.float32)
     mask = _feathered_mask(result.shape[:2], rng)[..., None]
     hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV).astype(np.float32)
-    hue_shift = float(rng.uniform(10.0, 28.0)) * float(rng.choice([-1.0, 1.0]))
+    hue_shift = float(rng.uniform(22.0, 42.0)) * float(rng.choice([-1.0, 1.0]))
     hsv[..., 0] = (hsv[..., 0] + hue_shift) % 180.0
-    hsv[..., 1] = np.clip(hsv[..., 1] * float(rng.uniform(1.15, 1.45)), 0, 255)
-    hsv[..., 2] = np.clip(hsv[..., 2] * float(rng.uniform(1.03, 1.18)), 0, 255)
+    hsv[..., 1] = np.clip(hsv[..., 1] * float(rng.uniform(1.25, 1.6)), 0, 255)
+    hsv[..., 2] = np.clip(hsv[..., 2] * float(rng.uniform(1.05, 1.2)), 0, 255)
     adjusted = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB).astype(np.float32)
     result = result * (1.0 - mask) + adjusted * mask
     return np.clip(result, 0, 255).astype(np.uint8)
@@ -262,6 +263,9 @@ def generate_dataset(
     jpeg_quality_range: tuple[int, int] = (88, 95),
     clear: bool = False,
     progress: Any | None = None,
+    train_per_class: int | None = None,
+    val_per_class: int | None = None,
+    test_per_class: int | None = None,
 ) -> dict[str, Any]:
     """生成 train/val/test 三划分的 real/forged 图像目录与 manifest.json。"""
     method_list = [str(item).lower() for item in (methods or FORGERY_METHODS)]
@@ -273,7 +277,17 @@ def generate_dataset(
 
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    counts = split_counts(per_class, val_split, test_split)
+    default_counts = split_counts(per_class, val_split, test_split)
+    if any(value is not None for value in (train_per_class, val_per_class, test_per_class)):
+        counts = {
+            "train": int(train_per_class if train_per_class is not None else default_counts["train"]),
+            "val": int(val_per_class if val_per_class is not None else default_counts["val"]),
+            "test": int(test_per_class if test_per_class is not None else default_counts["test"]),
+        }
+        if counts["train"] <= 0 or counts["val"] <= 0 or counts["test"] <= 0:
+            raise ValueError("每个划分的每类样本数必须大于 0")
+    else:
+        counts = default_counts
     rng = np.random.default_rng(int(seed))
     allowed_ext = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
     if clear:
